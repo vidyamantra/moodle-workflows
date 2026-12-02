@@ -851,6 +851,20 @@ jobs:
         --volume /srv/ci-cache/composer:/mnt/ci-cache/composer:rw
         --volume /srv/ci-cache/npm:/mnt/ci-cache/npm:rw
     needs: prepare_matrix
+    env:
+      DB_HOST: pgsql
+    services:
+      pgsql:
+        image: "postgres:${{ needs.prepare_matrix.outputs.latest_pgsql_ver }}"
+        env:
+          POSTGRES_USER: 'postgres'
+          POSTGRES_HOST_AUTH_METHOD: 'trust'
+        options: >-
+          --tmpfs /var/lib/postgresql/data:rw,size=2g
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 3
     steps:
       - name: Install container prerequisites
         # moodle-ci-base:latest already ships all the apt packages plus the
@@ -859,7 +873,7 @@ jobs:
         # fallback.
         run: |
           set -eu
-          if command -v jq >/dev/null && command -v python3 >/dev/null && command -v gcc >/dev/null; then
+          if command -v jq >/dev/null && command -v python3 >/dev/null && command -v gcc >/dev/null && command -v psql >/dev/null; then
             echo "prereqs already present in base image"
             exit 0
           fi
@@ -870,7 +884,7 @@ jobs:
             ca-certificates gnupg lsb-release python3 python3-pip \
             make gcc \
             libxml2-dev libzip-dev libpng-dev libonig-dev \
-            locales
+            locales postgresql-client
           git config --global --add safe.directory '*'
         shell: bash
       - name: Check out CI code
@@ -887,24 +901,10 @@ jobs:
           extra_php_extensions: ${{ inputs.extra_php_extensions }}
           extra_plugin_runners: ${{ inputs.extra_plugin_runners }}
           moodle_branch: ${{ needs.prepare_matrix.outputs.highest_moodle_branch }}
+          database: pgsql
       - name: Run phpdoc
         if: ${{ inputs.disable_phpdoc != true }}
-        run: |
-          set +e
-          output=`GITHUB_PATH=$GITHUB_PATH moodle-plugin-ci phpdoc ./plugin`
-          haserrors=$?
-          if [[ $haserrors -eq 0 ]]; then
-            echo "phpdoc checks - OK"
-            exit 0
-          fi
-          output=`echo "$output" | grep -v 'Class ( is not documented' | grep -v 'Could not connect to debugging client.'`
-          output=`echo "$output" | grep -B1 'Line'`
-          currentdir=$(pwd)
-          if [[ "$output" ]]; then
-            echo "$output" | sed -e "s,$currentdir/,,g" | sed -e "s,^moodle/,,g" | tee $GITHUB_STEP_SUMMARY
-            exit 1
-          fi
-          echo "phpdoc checks - OK"
+        run: moodle-plugin-ci phpdoc --moodle ./moodle ./plugin 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
       - name: Chown workspace back to host runner UID
         if: always()
